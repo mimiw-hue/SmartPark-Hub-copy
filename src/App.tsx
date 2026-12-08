@@ -15,6 +15,13 @@ import type {
   ParkingHistoryItem,
   VehicleType,
 } from './types';
+import {
+  ApiUnavailableError,
+  parseParkingState,
+  readBrowserParkingState,
+  requestApiJson,
+  writeBrowserParkingState,
+} from './utils/browserParkingStore';
 import { calculateParkingFee, formatRupiah } from './utils/parking';
 
 interface ToastState {
@@ -71,13 +78,26 @@ export default function App() {
 
   const fetchState = useCallback(async () => {
     try {
-      const res = await fetch('/api/state');
-      if (!res.ok) throw new Error('Gagal memuat data parkir dari server.');
-      const data = await res.json();
-      setActiveParkings(Array.isArray(data.activeParkings) ? data.activeParkings : []);
-      setParkingHistory(Array.isArray(data.parkingHistory) ? data.parkingHistory : []);
+      const state = parseParkingState(await requestApiJson('/api/state'));
+      writeBrowserParkingState(state);
+      setActiveParkings(state.activeParkings);
+      setParkingHistory(state.parkingHistory);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal terhubung ke server.', true);
+      if (err instanceof ApiUnavailableError) {
+        try {
+          const state = readBrowserParkingState();
+          setActiveParkings(state.activeParkings);
+          setParkingHistory(state.parkingHistory);
+        } catch (localError) {
+          showToast(
+            localError instanceof Error ? localError.message : 'Gagal membaca data parkir lokal.',
+            true
+          );
+        }
+        return;
+      }
+
+      showToast(err instanceof Error ? err.message : 'Gagal memuat data parkir.', true);
     }
   }, [showToast]);
 
@@ -108,17 +128,40 @@ export default function App() {
 
   const handleCheckIn = async (payload: ActiveParking): Promise<boolean> => {
     try {
-      const res = await fetch('/api/check-in', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const result = await res.json();
-      if (!res.ok) {
-        throw new Error(result.error || 'Gagal menyimpan check-in.');
+      let savedInBrowser = false;
+      try {
+        await requestApiJson('/api/check-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        if (!(err instanceof ApiUnavailableError)) throw err;
+
+        const state = readBrowserParkingState();
+        const plateNumber = payload.plateNumber.trim().toUpperCase();
+        const slotId = payload.slotId.trim().toUpperCase();
+        if (state.activeParkings.some((item) => item.plateNumber === plateNumber)) {
+          throw new Error(`Kendaraan dengan plat ${plateNumber} sudah berada di area parkir.`);
+        }
+        if (state.activeParkings.some((item) => item.slotId === slotId)) {
+          throw new Error(`Slot ${slotId} sudah terisi oleh kendaraan lain.`);
+        }
+
+        const nextState = {
+          ...state,
+          activeParkings: [...state.activeParkings, { ...payload, plateNumber, slotId }],
+        };
+        writeBrowserParkingState(nextState);
+        setActiveParkings(nextState.activeParkings);
+        setParkingHistory(nextState.parkingHistory);
+        savedInBrowser = true;
       }
 
       setEntryModalItem(payload);
+      if (savedInBrowser) {
+        showToast('Check-in disimpan di browser ini saja karena server tidak tersedia.');
+      }
       await refreshAll();
       return true;
     } catch (err) {
@@ -145,25 +188,45 @@ export default function App() {
   const handleConfirmPayment = async () => {
     if (!checkoutTransaction) return;
     try {
-      const res = await fetch('/api/check-out', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketId: checkoutTransaction.ticketId,
-          exitTime: checkoutTransaction.exitTime,
-          durationMinutes: checkoutTransaction.durationMinutes,
-          totalCost: checkoutTransaction.totalCost,
-        }),
-      });
-      const result = await res.json();
-      if (!res.ok) {
-        throw new Error(result.error || 'Gagal memproses checkout.');
+      let savedInBrowser = false;
+      try {
+        await requestApiJson('/api/check-out', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ticketId: checkoutTransaction.ticketId,
+            exitTime: checkoutTransaction.exitTime,
+            durationMinutes: checkoutTransaction.durationMinutes,
+            totalCost: checkoutTransaction.totalCost,
+          }),
+        });
+      } catch (err) {
+        if (!(err instanceof ApiUnavailableError)) throw err;
+
+        const state = readBrowserParkingState();
+        const session = state.activeParkings.find(
+          (item) => item.ticketId === checkoutTransaction.ticketId
+        );
+        if (!session) {
+          throw new Error(`Sesi parkir tidak ditemukan untuk tiket ${checkoutTransaction.ticketId}.`);
+        }
+
+        const nextState = {
+          activeParkings: state.activeParkings.filter(
+            (item) => item.ticketId !== checkoutTransaction.ticketId
+          ),
+          parkingHistory: [...state.parkingHistory, { ...session, ...checkoutTransaction }],
+        };
+        writeBrowserParkingState(nextState);
+        setActiveParkings(nextState.activeParkings);
+        setParkingHistory(nextState.parkingHistory);
+        savedInBrowser = true;
       }
 
       showToast(
-        `Transaksi selesai! Pembayaran ${formatRupiah(checkoutTransaction.totalCost)} untuk ${
-          checkoutTransaction.plateNumber
-        } tersimpan.`
+        savedInBrowser
+          ? 'Transaksi selesai dan disimpan di browser ini saja.'
+          : `Transaksi selesai! Pembayaran ${formatRupiah(checkoutTransaction.totalCost)} untuk ${checkoutTransaction.plateNumber} tersimpan.`
       );
       setCheckoutTransaction(null);
       await refreshAll();
@@ -174,12 +237,25 @@ export default function App() {
 
   const handleClearHistory = async () => {
     try {
-      const res = await fetch('/api/clear-history', { method: 'POST' });
-      const result = await res.json();
-      if (!res.ok) {
-        throw new Error(result.error || 'Gagal menghapus riwayat.');
+      let clearedInBrowser = false;
+      try {
+        await requestApiJson('/api/clear-history', { method: 'POST' });
+      } catch (err) {
+        if (!(err instanceof ApiUnavailableError)) throw err;
+
+        const state = readBrowserParkingState();
+        const nextState = { ...state, parkingHistory: [] };
+        writeBrowserParkingState(nextState);
+        setActiveParkings(nextState.activeParkings);
+        setParkingHistory(nextState.parkingHistory);
+        clearedInBrowser = true;
       }
-      showToast('Seluruh riwayat transaksi telah dihapus.');
+
+      showToast(
+        clearedInBrowser
+          ? 'Riwayat lokal di browser ini telah dihapus.'
+          : 'Seluruh riwayat transaksi telah dihapus.'
+      );
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghapus riwayat.', true);
