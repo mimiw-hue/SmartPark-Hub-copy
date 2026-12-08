@@ -1,0 +1,326 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Database, XCircle } from 'lucide-react';
+import { ActiveTable } from './components/ActiveTable';
+import { CheckInForm } from './components/CheckInForm';
+import { DatabaseConnectorView } from './components/DatabaseConnectorView';
+import { HistoryTable } from './components/HistoryTable';
+import { Sidebar } from './components/Sidebar';
+import { FullSlotMap, QuickSlotMap } from './components/SlotMap';
+import { StatsGrid } from './components/StatsGrid';
+import { CheckoutModal, EntryTicketModal } from './components/TicketModals';
+import type {
+  ActiveParking,
+  DbConnectionStatus,
+  NavTab,
+  ParkingHistoryItem,
+  VehicleType,
+} from './types';
+import { calculateParkingFee, formatRupiah } from './utils/parking';
+
+interface ToastState {
+  message: string;
+  isError: boolean;
+}
+
+const PAGE_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: 'Dashboard Utama',
+    subtitle: 'Sistem monitoring aktivitas perparkiran real-time',
+  },
+  map: {
+    title: 'Peta Slot Parkir',
+    subtitle: 'Status kapasitas area parkir Mobil & Motor secara visual',
+  },
+  history: {
+    title: 'Riwayat Transaksi',
+    subtitle: 'Catatan rekaman transaksi parkir selesai & laporan keuangan',
+  },
+  database: {
+    title: 'Koneksi Database & phpMyAdmin',
+    subtitle: 'Hubungkan ke server MySQL (db_parkir) atau ekspor skrip SQL & PHP untuk XAMPP',
+  },
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeParkings, setActiveParkings] = useState<ActiveParking[]>([]);
+  const [parkingHistory, setParkingHistory] = useState<ParkingHistoryItem[]>([]);
+  const [dbStatus, setDbStatus] = useState<DbConnectionStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [preselectedSlot, setPreselectedSlot] = useState<{
+    slotId: string;
+    type: VehicleType;
+  } | null>(null);
+  const [entryModalItem, setEntryModalItem] = useState<ActiveParking | null>(null);
+  const [checkoutTransaction, setCheckoutTransaction] = useState<ParkingHistoryItem | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const plateInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, isError = false) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, isError });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 4000);
+  }, []);
+
+  const fetchState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (!res.ok) throw new Error('Gagal memuat data parkir dari server.');
+      const data = await res.json();
+      setActiveParkings(Array.isArray(data.activeParkings) ? data.activeParkings : []);
+      setParkingHistory(Array.isArray(data.parkingHistory) ? data.parkingHistory : []);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal terhubung ke server.', true);
+    }
+  }, [showToast]);
+
+  const fetchDbStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/db/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as DbConnectionStatus;
+      setDbStatus(data);
+    } catch {
+      // Ignore transient status poll errors
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([fetchState(), fetchDbStatus()]);
+    setLoading(false);
+  }, [fetchState, fetchDbStatus]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  const handleSelectTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    refreshAll();
+  };
+
+  const handleCheckIn = async (payload: ActiveParking): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/check-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.error || 'Gagal menyimpan check-in.');
+      }
+
+      setEntryModalItem(payload);
+      await refreshAll();
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memproses check-in.', true);
+      return false;
+    }
+  };
+
+  const triggerCheckout = (session: ActiveParking) => {
+    const calc = calculateParkingFee(session.entryTime, session.vehicleType);
+    setCheckoutTransaction({
+      ...session,
+      exitTime: calc.exitTime,
+      durationMinutes: calc.durationMinutes,
+      totalCost: calc.totalCost,
+    });
+  };
+
+  const handleScannerMatch = (session: ActiveParking) => {
+    triggerCheckout(session);
+    showToast(`Scanner QR: Tiket ditemukan untuk plat ${session.plateNumber}`);
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!checkoutTransaction) return;
+    try {
+      const res = await fetch('/api/check-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticketId: checkoutTransaction.ticketId,
+          exitTime: checkoutTransaction.exitTime,
+          durationMinutes: checkoutTransaction.durationMinutes,
+          totalCost: checkoutTransaction.totalCost,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.error || 'Gagal memproses checkout.');
+      }
+
+      showToast(
+        `Transaksi selesai! Pembayaran ${formatRupiah(checkoutTransaction.totalCost)} untuk ${
+          checkoutTransaction.plateNumber
+        } tersimpan.`
+      );
+      setCheckoutTransaction(null);
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan transaksi.', true);
+    }
+  };
+
+  const handleClearHistory = async () => {
+    try {
+      const res = await fetch('/api/clear-history', { method: 'POST' });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.error || 'Gagal menghapus riwayat.');
+      }
+      showToast('Seluruh riwayat transaksi telah dihapus.');
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus riwayat.', true);
+    }
+  };
+
+  const handleSelectFreeSlot = (slotId: string, type: VehicleType, switchToDashboard = false) => {
+    setPreselectedSlot({ slotId, type });
+    if (switchToDashboard) {
+      setActiveTab('dashboard');
+      window.setTimeout(() => {
+        plateInputRef.current?.focus();
+      }, 60);
+    }
+  };
+
+  const meta = PAGE_TITLES[activeTab];
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#0b1120] text-slate-100">
+      <Sidebar activeTab={activeTab} onSelectTab={handleSelectTab} dbStatus={dbStatus} />
+
+      <main className="flex-1 p-5 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
+          <div>
+            <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-100">
+              {meta.title}
+            </h1>
+            <p className="text-sm text-slate-400 mt-0.5">{meta.subtitle}</p>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('database')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                dbStatus?.connected
+                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              {dbStatus?.connected
+                ? `phpMyAdmin Terhubung (${dbStatus.database})`
+                : 'Hubungkan phpMyAdmin'}
+            </button>
+          </div>
+        </header>
+
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="h-28 rounded-xl bg-slate-900/60 border border-slate-800 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : (
+          <>
+            {activeTab === 'dashboard' && (
+              <div className="space-y-6">
+                <StatsGrid activeParkings={activeParkings} parkingHistory={parkingHistory} />
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  <div className="lg:col-span-5">
+                    <CheckInForm
+                      activeParkings={activeParkings}
+                      preselectedSlot={preselectedSlot}
+                      onClearPreselect={() => setPreselectedSlot(null)}
+                      onSubmitCheckIn={handleCheckIn}
+                      onErrorToast={(msg) => showToast(msg, true)}
+                      plateInputRef={plateInputRef}
+                    />
+                  </div>
+                  <div className="lg:col-span-7">
+                    <QuickSlotMap
+                      activeParkings={activeParkings}
+                      onSelectFreeSlot={(slotId, type) => handleSelectFreeSlot(slotId, type, false)}
+                      onSelectOccupiedSlot={triggerCheckout}
+                      onViewFullMap={() => handleSelectTab('map')}
+                    />
+                  </div>
+                </div>
+
+                <ActiveTable
+                  activeParkings={activeParkings}
+                  onCheckout={triggerCheckout}
+                  onScannerMatch={handleScannerMatch}
+                />
+              </div>
+            )}
+
+            {activeTab === 'map' && (
+              <FullSlotMap
+                activeParkings={activeParkings}
+                onSelectFreeSlot={(slotId, type) => handleSelectFreeSlot(slotId, type, true)}
+                onSelectOccupiedSlot={triggerCheckout}
+              />
+            )}
+
+            {activeTab === 'history' && (
+              <HistoryTable parkingHistory={parkingHistory} onClearHistory={handleClearHistory} />
+            )}
+
+            {activeTab === 'database' && (
+              <DatabaseConnectorView
+                dbStatus={dbStatus}
+                onStatusChanged={refreshAll}
+                onToast={showToast}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <EntryTicketModal parking={entryModalItem} onClose={() => setEntryModalItem(null)} />
+
+      <CheckoutModal
+        transaction={checkoutTransaction}
+        onClose={() => setCheckoutTransaction(null)}
+        onConfirmPayment={handleConfirmPayment}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium max-w-md ${
+            toast.isError
+              ? 'bg-slate-900 border-rose-500/50 text-rose-200'
+              : 'bg-slate-900 border-emerald-500/50 text-emerald-200'
+          }`}
+        >
+          {toast.isError ? (
+            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}

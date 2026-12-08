@@ -1,0 +1,38 @@
+{
+  "activeParkings": [],
+  "parkingHistory": [
+    {
+      "ticketId": "SP-443587",
+      "plateNumber": "B 9234 TB",
+      "vehicleType": "Mobil",
+      "slotId": "A1",
+      "ownerName": "dada",
+      "entryTime": "2026-11-24T15:34:03.587Z",
+      "exitTime": "2026-11-25T05:56:27.372Z",
+      "durationMinutes": 862,
+      "totalCost": 75000
+    },
+    {
+      "ticketId": "SP-537989",
+      "plateNumber": "AG 1234 VG",
+      "vehicleType": "Mobil",
+      "slotId": "A2",
+      "ownerName": "jamal",
+      "entryTime": "2026-11-24T15:35:37.989Z",
+      "exitTime": "2026-11-25T05:56:32.205Z",
+      "durationMinutes": 860,
+      "totalCost": 75000
+    },
+    {
+      "ticketId": "SP-589696",
+      "plateNumber": "AG 1213 BV",
+      "vehicleType": "Motor",
+      "slotId": "B1",
+      "ownerName": "garoh",
+      "entryTime": "2026-11-25T06:03:09.696Z",
+      "exitTime": "2026-11-25T06:03:36.414Z",
+      "durationMinutes": 1,
+      "totalCost": 2000
+    }
+  ]
+}

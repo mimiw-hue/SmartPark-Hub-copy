@@ -1,0 +1,6 @@
+{
+  "name": "SmartPark Hub",
+  "description": "Sistem manajemen parkir modern dengan konektor database MySQL / phpMyAdmin, tiket QR, peta slot interaktif, dan laporan transaksi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
