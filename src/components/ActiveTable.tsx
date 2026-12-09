@@ -1,20 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Search, X } from 'lucide-react';
+import type { IScannerControls } from '@zxing/browser';
 import type { ActiveParking } from '../types';
 import { formatDateString, formatDuration } from '../utils/parking';
-
-interface DetectedBarcode {
-  rawValue: string;
-}
-
-interface BarcodeDetectorInstance {
-  detect: (source: HTMLVideoElement) => Promise<DetectedBarcode[]>;
-}
-
-interface BarcodeDetectorConstructor {
-  new (options: { formats: string[] }): BarcodeDetectorInstance;
-  getSupportedFormats: () => Promise<string[]>;
-}
 
 interface ActiveTableProps {
   activeParkings: ActiveParking[];
@@ -54,89 +42,67 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
   useEffect(() => {
     if (!scannerOpen) return;
 
-    let stream: MediaStream | null = null;
-    let animationFrame = 0;
+    let permissionStream: MediaStream | null = null;
+    let controls: IScannerControls | null = null;
     let cancelled = false;
 
     const startScanner = async () => {
-      const BarcodeDetectorApi = (window as Window & {
-        BarcodeDetector?: BarcodeDetectorConstructor;
-      }).BarcodeDetector;
-
-      if (!BarcodeDetectorApi) {
-        setCameraError('Pemindaian kamera tidak didukung browser ini. Gunakan input scanner tiket.');
-        return;
-      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError('Kamera tidak tersedia. Gunakan input scanner tiket.');
         return;
       }
 
       try {
-        const supportedFormats = await BarcodeDetectorApi.getSupportedFormats();
-        const formats = supportedFormats.filter((format) =>
-          ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf'].includes(
-            format
-          )
-        );
-        if (!formats.length) {
-          setCameraError('Format QR/barcode tidak didukung browser ini.');
-          return;
-        }
-
-        const detector = new BarcodeDetectorApi({ formats });
-        stream = await navigator.mediaDevices.getUserMedia({
+        permissionStream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true,
         });
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras = devices.filter((device) => device.kind === 'videoinput');
+        const activeCameraId = permissionStream.getVideoTracks()[0]?.getSettings().deviceId;
+        permissionStream.getTracks().forEach((track) => track.stop());
+        permissionStream = null;
+        if (cancelled) return;
+
+        setCameraDevices(cameras);
+        if (selectedCameraId && !cameras.some((camera) => camera.deviceId === selectedCameraId)) {
+          setCameraError('Kamera yang dipilih tidak lagi tersedia. Pilih kamera lain.');
           return;
         }
 
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const cameras = devices.filter((device) => device.kind === 'videoinput');
-        setCameraDevices(cameras);
-        const activeCameraId = stream.getVideoTracks()[0]?.getSettings().deviceId;
-        if (!selectedCameraId && activeCameraId) setSelectedCameraId(activeCameraId);
+        const cameraId = selectedCameraId || activeCameraId || cameras[0]?.deviceId;
+        if (!cameraId) {
+          setCameraError('Tidak ada kamera video yang ditemukan.');
+          return;
+        }
+        if (!selectedCameraId) {
+          setSelectedCameraId(cameraId);
+          return;
+        }
 
         const video = videoRef.current;
         if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-
-        const scanFrame = async () => {
-          if (cancelled) return;
-          if (video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA) {
-            try {
-              const results = await detector.detect(video);
-              const rawValue = results[0]?.rawValue.trim();
-              if (rawValue) {
-                const ticketId = rawValue.match(/^TICKET:([^|]+)/i)?.[1]?.trim() ?? rawValue;
-                const normalizedTicketId = ticketId.toUpperCase();
-                const cleanQuery = ticketId.replace(/\s+/g, '').toUpperCase();
-                const found = activeParkingsRef.current.find(
-                  (parking) =>
-                    parking.ticketId.toUpperCase() === normalizedTicketId ||
-                    parking.plateNumber.replace(/\s+/g, '').toUpperCase() === cleanQuery
-                );
-                if (found) {
-                  onScannerMatchRef.current(found);
-                  onScannerOpenChange(false);
-                  return;
-                }
-                setCameraError('Tiket tidak ditemukan atau sudah selesai dibayar. Coba scan ulang.');
-              }
-            } catch (error) {
-              setCameraError(
-                error instanceof Error ? `Gagal membaca barcode: ${error.message}` : 'Gagal membaca barcode.'
-              );
-              return;
-            }
+        const { BrowserMultiFormatReader } = await import('@zxing/browser');
+        const reader = new BrowserMultiFormatReader();
+        controls = await reader.decodeFromVideoDevice(cameraId, video, (result) => {
+          if (!result || cancelled) return;
+          const rawValue = result.getText().trim();
+          const ticketId = rawValue.match(/^TICKET:([^|]+)/i)?.[1]?.trim() ?? rawValue;
+          const normalizedTicketId = ticketId.toUpperCase();
+          const cleanQuery = ticketId.replace(/\s+/g, '').toUpperCase();
+          const found = activeParkingsRef.current.find(
+            (parking) =>
+              parking.ticketId.toUpperCase() === normalizedTicketId ||
+              parking.plateNumber.replace(/\s+/g, '').toUpperCase() === cleanQuery
+          );
+          if (found) {
+            onScannerMatchRef.current(found);
+            onScannerOpenChange(false);
+            return;
           }
-          animationFrame = requestAnimationFrame(scanFrame);
-        };
-        animationFrame = requestAnimationFrame(scanFrame);
+          setCameraError('Tiket tidak ditemukan atau sudah selesai dibayar. Coba scan tiket lain.');
+        });
+        if (cancelled) controls.stop();
       } catch (error) {
         if (!cancelled) {
           setCameraError(
@@ -153,9 +119,8 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(animationFrame);
-      stream?.getTracks().forEach((track) => track.stop());
-      if (videoRef.current?.srcObject === stream) videoRef.current.srcObject = null;
+      controls?.stop();
+      permissionStream?.getTracks().forEach((track) => track.stop());
     };
   }, [scannerOpen, selectedCameraId]);
 
