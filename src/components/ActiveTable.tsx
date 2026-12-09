@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, QrCode, Search, X } from 'lucide-react';
+import { Camera, Search, X } from 'lucide-react';
 import type { ActiveParking } from '../types';
 import { formatDateString, formatDuration } from '../utils/parking';
 
@@ -34,6 +34,8 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [scannerInput, setScannerInput] = useState('');
   const [cameraError, setCameraError] = useState('');
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const activeParkingsRef = useRef(activeParkings);
@@ -85,12 +87,18 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
         const detector = new BarcodeDetectorApi({ formats });
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: 'environment' },
+          video: selectedCameraId ? { deviceId: { exact: selectedCameraId } } : true,
         });
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
+
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras = devices.filter((device) => device.kind === 'videoinput');
+        setCameraDevices(cameras);
+        const activeCameraId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+        if (!selectedCameraId && activeCameraId) setSelectedCameraId(activeCameraId);
 
         const video = videoRef.current;
         if (!video) return;
@@ -147,8 +155,9 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
       cancelled = true;
       cancelAnimationFrame(animationFrame);
       stream?.getTracks().forEach((track) => track.stop());
+      if (videoRef.current?.srcObject === stream) videoRef.current.srcObject = null;
     };
-  }, [scannerOpen]);
+  }, [scannerOpen, selectedCameraId]);
 
   const handleScannerChange = (val: string) => {
     const upper = val.toUpperCase();
@@ -187,7 +196,15 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
         <h2 className="text-lg font-semibold text-slate-100">Daftar Kendaraan Parkir Aktif</h2>
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-950 border border-indigo-500/40 focus-within:border-indigo-400">
-            <QrCode className="w-4 h-4 text-indigo-400 shrink-0" />
+            <button
+              type="button"
+              onClick={() => onScannerOpenChange(true)}
+              className="text-indigo-400 hover:text-indigo-200 shrink-0 cursor-pointer"
+              aria-label="Scan tiket dengan kamera"
+              title="Scan tiket dengan kamera"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
             <input
               type="text"
               value={scannerInput}
@@ -229,6 +246,22 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
               </button>
             </div>
             <div className="p-5 space-y-3">
+              {cameraDevices.length > 1 && (
+                <label className="block space-y-1.5">
+                  <span className="text-sm text-slate-300">Pilih kamera</span>
+                  <select
+                    value={selectedCameraId}
+                    onChange={(event) => setSelectedCameraId(event.target.value)}
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-400"
+                  >
+                    {cameraDevices.map((device, index) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.label || `Kamera ${index + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <video
                 ref={videoRef}
                 muted
