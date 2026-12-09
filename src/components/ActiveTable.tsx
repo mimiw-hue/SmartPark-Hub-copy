@@ -1,27 +1,154 @@
-import React, { useEffect, useState } from 'react';
-import { QrCode, Search } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, QrCode, Search, X } from 'lucide-react';
 import type { ActiveParking } from '../types';
 import { formatDateString, formatDuration } from '../utils/parking';
+
+interface DetectedBarcode {
+  rawValue: string;
+}
+
+interface BarcodeDetectorInstance {
+  detect: (source: HTMLVideoElement) => Promise<DetectedBarcode[]>;
+}
+
+interface BarcodeDetectorConstructor {
+  new (options: { formats: string[] }): BarcodeDetectorInstance;
+  getSupportedFormats: () => Promise<string[]>;
+}
 
 interface ActiveTableProps {
   activeParkings: ActiveParking[];
   onCheckout: (session: ActiveParking) => void;
   onScannerMatch: (session: ActiveParking) => void;
+  scannerOpen: boolean;
+  onScannerOpenChange: (open: boolean) => void;
 }
 
 export const ActiveTable: React.FC<ActiveTableProps> = ({
   activeParkings,
   onCheckout,
   onScannerMatch,
+  scannerOpen,
+  onScannerOpenChange,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [scannerInput, setScannerInput] = useState('');
+  const [cameraError, setCameraError] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const activeParkingsRef = useRef(activeParkings);
+  const onScannerMatchRef = useRef(onScannerMatch);
 
   useEffect(() => {
     const timer = setInterval(() => setNowTick(Date.now()), 10000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    activeParkingsRef.current = activeParkings;
+    onScannerMatchRef.current = onScannerMatch;
+  }, [activeParkings, onScannerMatch]);
+
+  useEffect(() => {
+    if (!scannerOpen) return;
+
+    let stream: MediaStream | null = null;
+    let animationFrame = 0;
+    let cancelled = false;
+
+    const startScanner = async () => {
+      const BarcodeDetectorApi = (window as Window & {
+        BarcodeDetector?: BarcodeDetectorConstructor;
+      }).BarcodeDetector;
+
+      if (!BarcodeDetectorApi) {
+        setCameraError('Pemindaian kamera tidak didukung browser ini. Gunakan input scanner tiket.');
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Kamera tidak tersedia. Gunakan input scanner tiket.');
+        return;
+      }
+
+      try {
+        const supportedFormats = await BarcodeDetectorApi.getSupportedFormats();
+        const formats = supportedFormats.filter((format) =>
+          ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf'].includes(
+            format
+          )
+        );
+        if (!formats.length) {
+          setCameraError('Format QR/barcode tidak didukung browser ini.');
+          return;
+        }
+
+        const detector = new BarcodeDetectorApi({ formats });
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'environment' },
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play();
+
+        const scanFrame = async () => {
+          if (cancelled) return;
+          if (video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA) {
+            try {
+              const results = await detector.detect(video);
+              const rawValue = results[0]?.rawValue.trim();
+              if (rawValue) {
+                const ticketId = rawValue.match(/^TICKET:([^|]+)/i)?.[1]?.trim() ?? rawValue;
+                const normalizedTicketId = ticketId.toUpperCase();
+                const cleanQuery = ticketId.replace(/\s+/g, '').toUpperCase();
+                const found = activeParkingsRef.current.find(
+                  (parking) =>
+                    parking.ticketId.toUpperCase() === normalizedTicketId ||
+                    parking.plateNumber.replace(/\s+/g, '').toUpperCase() === cleanQuery
+                );
+                if (found) {
+                  onScannerMatchRef.current(found);
+                  onScannerOpenChange(false);
+                  return;
+                }
+                setCameraError('Tiket tidak ditemukan atau sudah selesai dibayar. Coba scan ulang.');
+              }
+            } catch (error) {
+              setCameraError(
+                error instanceof Error ? `Gagal membaca barcode: ${error.message}` : 'Gagal membaca barcode.'
+              );
+              return;
+            }
+          }
+          animationFrame = requestAnimationFrame(scanFrame);
+        };
+        animationFrame = requestAnimationFrame(scanFrame);
+      } catch (error) {
+        if (!cancelled) {
+          setCameraError(
+            error instanceof Error
+              ? `Kamera tidak dapat dibuka: ${error.message}`
+              : 'Kamera tidak dapat dibuka.'
+          );
+        }
+      }
+    };
+
+    setCameraError('');
+    void startScanner();
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(animationFrame);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [scannerOpen]);
 
   const handleScannerChange = (val: string) => {
     const upper = val.toUpperCase();
@@ -29,10 +156,11 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
     const trimmed = upper.trim();
     if (!trimmed) return;
 
-    const cleanQuery = trimmed.replace(/\s+/g, '');
+    const ticketId = trimmed.match(/^TICKET:([^|]+)/i)?.[1]?.trim() ?? trimmed;
+    const cleanQuery = ticketId.replace(/\s+/g, '');
     const found = activeParkings.find(
       (p) =>
-        p.ticketId.toUpperCase() === trimmed ||
+        p.ticketId.toUpperCase() === ticketId ||
         p.plateNumber.replace(/\s+/g, '').toUpperCase() === cleanQuery
     );
 
@@ -68,7 +196,6 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
               className="bg-transparent text-sm text-slate-100 font-mono uppercase placeholder:text-slate-500 placeholder:normal-case focus:outline-none w-48"
             />
           </div>
-
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 focus-within:border-teal-400">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
@@ -81,6 +208,45 @@ export const ActiveTable: React.FC<ActiveTableProps> = ({
           </div>
         </div>
       </div>
+
+      {scannerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) onScannerOpenChange(false);
+          }}
+        >
+          <div className="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-lg overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+              <h3 className="text-base font-semibold text-slate-100">Scan Barcode Tiket</h3>
+              <button
+                type="button"
+                onClick={() => onScannerOpenChange(false)}
+                className="text-slate-400 hover:text-slate-100 p-1 cursor-pointer"
+                aria-label="Tutup pemindai"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                className="w-full aspect-video rounded-lg bg-black object-cover"
+              />
+              <p className="text-sm text-slate-300">
+                Arahkan kamera ke QR/barcode pada tiket untuk membuka pembayaran.
+              </p>
+              {cameraError && (
+                <p role="alert" className="text-sm text-rose-300">
+                  {cameraError}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-sm">

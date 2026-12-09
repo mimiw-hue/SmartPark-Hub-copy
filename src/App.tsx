@@ -62,6 +62,7 @@ export default function App() {
   const [entryModalItem, setEntryModalItem] = useState<ActiveParking | null>(null);
   const [checkoutTransaction, setCheckoutTransaction] = useState<ParkingHistoryItem | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
 
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -276,7 +277,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#0b1120] text-slate-100">
-      <Sidebar activeTab={activeTab} onSelectTab={handleSelectTab} dbStatus={dbStatus} />
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onScanBarcode={() => {
+          setActiveTab('dashboard');
+          setBarcodeScannerOpen(true);
+        }}
+        dbStatus={dbStatus}
+      />
 
       <main className="flex-1 p-5 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
@@ -345,6 +354,8 @@ export default function App() {
                   activeParkings={activeParkings}
                   onCheckout={triggerCheckout}
                   onScannerMatch={handleScannerMatch}
+                  scannerOpen={barcodeScannerOpen}
+                  onScannerOpenChange={setBarcodeScannerOpen}
                 />
               </div>
             )}

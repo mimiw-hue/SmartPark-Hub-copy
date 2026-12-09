@@ -1,15 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Car, Database, History, LayoutDashboard, Map } from 'lucide-react';
+import { Camera, Car, Database, History, LayoutDashboard, Map } from 'lucide-react';
 import type { DbConnectionStatus, NavTab } from '../types';
 import { formatRupiah, TARIFFS } from '../utils/parking';
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  onScanBarcode: () => void;
   dbStatus: DbConnectionStatus | null;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, dbStatus }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  onSelectTab,
+  onScanBarcode,
+  dbStatus,
+}) => {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -64,6 +70,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, dbStat
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onScanBarcode}
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 text-left text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/10 border border-transparent"
+          >
+            <Camera className="w-4 h-4 shrink-0" />
+            <span>Scan Barcode</span>
+          </button>
         </nav>
       </div>
 
