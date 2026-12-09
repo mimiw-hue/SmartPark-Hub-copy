@@ -1,6 +1,15 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
+import {
+  createAdminSessionToken,
+  getAdminSessionUser,
+  isAdminAuthConfigured,
+  isSecureRequest,
+  serializeAdminSessionCookie,
+  serializeClearedAdminSessionCookie,
+  verifyAdminCredentials,
+} from './server/adminAuth';
 import { dbManager } from './server/dbManager';
 import { generateFixedApiPhp, generatePhpMyAdminSql } from './src/utils/phpmyadminBundle';
 
@@ -11,6 +20,46 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   await dbManager.initFromEnv();
+
+  app.get('/api/auth/session', (req, res) => {
+    const username = getAdminSessionUser(req.headers.cookie);
+    res.json({
+      configured: isAdminAuthConfigured(),
+      authenticated: username !== null,
+      username,
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    if (!isAdminAuthConfigured()) {
+      res.status(503).json({ error: 'Autentikasi admin belum dikonfigurasi di server.' });
+      return;
+    }
+
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : undefined;
+    if (!verifyAdminCredentials(username, password)) {
+      res.status(401).json({ error: 'Username atau password salah.' });
+      return;
+    }
+
+    const token = createAdminSessionToken(username);
+    res.setHeader('Set-Cookie', serializeAdminSessionCookie(token, isSecureRequest(req.headers)));
+    res.json({ authenticated: true, username });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    res.setHeader('Set-Cookie', serializeClearedAdminSessionCookie(isSecureRequest(req.headers)));
+    res.json({ authenticated: false });
+  });
+
+  app.use('/api', (req, res, next) => {
+    if (getAdminSessionUser(req.headers.cookie)) {
+      next();
+      return;
+    }
+    res.status(401).json({ error: 'Sesi admin tidak valid atau telah berakhir.' });
+  });
 
   // Parking State & Transactions API
   app.get('/api/state', async (_req, res) => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Database, XCircle } from 'lucide-react';
+import { CheckCircle2, Database, LogOut, XCircle } from 'lucide-react';
+import { AdminLogin } from './components/AdminLogin';
 import { ActiveTable } from './components/ActiveTable';
 import { CheckInForm } from './components/CheckInForm';
 import { DatabaseConnectorView } from './components/DatabaseConnectorView';
@@ -29,6 +30,35 @@ interface ToastState {
   isError: boolean;
 }
 
+type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated' | 'unconfigured' | 'unavailable';
+
+interface AdminSessionStatus {
+  configured: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
+function parseAdminSessionStatus(value: unknown): AdminSessionStatus {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('configured' in value) ||
+    typeof value.configured !== 'boolean' ||
+    !('authenticated' in value) ||
+    typeof value.authenticated !== 'boolean' ||
+    !('username' in value) ||
+    !(typeof value.username === 'string' || value.username === null)
+  ) {
+    throw new Error('Respons autentikasi server tidak valid.');
+  }
+
+  return {
+    configured: value.configured,
+    authenticated: value.authenticated,
+    username: value.username,
+  };
+}
+
 const PAGE_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
   dashboard: {
     title: 'Dashboard Utama',
@@ -54,6 +84,10 @@ export default function App() {
   const [parkingHistory, setParkingHistory] = useState<ParkingHistoryItem[]>([]);
   const [dbStatus, setDbStatus] = useState<DbConnectionStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
+  const [authUsername, setAuthUsername] = useState('');
+  const [authMessage, setAuthMessage] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [preselectedSlot, setPreselectedSlot] = useState<{
     slotId: string;
@@ -118,9 +152,85 @@ export default function App() {
     setLoading(false);
   }, [fetchState, fetchDbStatus]);
 
-  useEffect(() => {
-    refreshAll();
+  const checkAdminSession = useCallback(async () => {
+    try {
+      const session = parseAdminSessionStatus(await requestApiJson('/api/auth/session'));
+      if (!session.configured) {
+        setAuthStatus('unconfigured');
+        setAuthMessage(
+          'Atur ADMIN_USERNAME, ADMIN_PASSWORD, dan ADMIN_SESSION_SECRET di environment server.'
+        );
+        return;
+      }
+
+      if (!session.authenticated) {
+        setAuthStatus('unauthenticated');
+        return;
+      }
+
+      setAuthUsername(session.username ?? '');
+      setAuthStatus('authenticated');
+      await refreshAll();
+    } catch (err) {
+      setAuthStatus('unavailable');
+      setAuthMessage(
+        err instanceof ApiUnavailableError
+          ? 'Endpoint login tidak tersedia di server ini.'
+          : err instanceof Error
+            ? err.message
+            : 'Gagal memeriksa sesi admin.'
+      );
+    }
   }, [refreshAll]);
+
+  useEffect(() => {
+    void checkAdminSession();
+  }, [checkAdminSession]);
+
+  const handleAdminLogin = async (username: string, password: string) => {
+    setAuthSubmitting(true);
+    setAuthMessage('');
+    try {
+      const response = await requestApiJson('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (
+        typeof response !== 'object' ||
+        response === null ||
+        !('authenticated' in response) ||
+        response.authenticated !== true ||
+        !('username' in response) ||
+        typeof response.username !== 'string'
+      ) {
+        throw new Error('Respons login server tidak valid.');
+      }
+
+      setAuthUsername(response.username);
+      setAuthStatus('authenticated');
+      await refreshAll();
+    } catch (err) {
+      setAuthMessage(err instanceof Error ? err.message : 'Login gagal.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    try {
+      await requestApiJson('/api/auth/logout', { method: 'POST' });
+      setAuthStatus('unauthenticated');
+      setAuthUsername('');
+      setActiveParkings([]);
+      setParkingHistory([]);
+      setCheckoutTransaction(null);
+      setEntryModalItem(null);
+      setBarcodeScannerOpen(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal keluar dari akun admin.', true);
+    }
+  };
 
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
@@ -275,6 +385,25 @@ export default function App() {
 
   const meta = PAGE_TITLES[activeTab];
 
+  if (authStatus === 'checking') {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-[#0b1120] text-slate-300">
+        Memeriksa sesi admin...
+      </main>
+    );
+  }
+
+  if (authStatus !== 'authenticated') {
+    return (
+      <AdminLogin
+        configured={authStatus !== 'unconfigured' && authStatus !== 'unavailable'}
+        submitting={authSubmitting}
+        message={authMessage}
+        onSubmit={handleAdminLogin}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#0b1120] text-slate-100">
       <Sidebar
@@ -297,6 +426,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs text-slate-400">
+              Admin: <span className="text-slate-200">{authUsername}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar
+            </button>
             <button
               type="button"
               onClick={() => handleSelectTab('database')}
