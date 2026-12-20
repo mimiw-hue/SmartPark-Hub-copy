@@ -21,8 +21,10 @@ View your app in AI Studio: https://ai.studio/apps/31b48471-35e1-4b87-8b06-6fadb
 
 ## Admin Login
 
-The dashboard requires an admin login. Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and
-`ADMIN_SESSION_SECRET` in the local `.env` file and in the deployment environment.
+The dashboard supports Administrator and Petugas login roles. Set at least one account pair:
+`ADMIN_USERNAME` + `ADMIN_PASSWORD` for Administrator, or `PETUGAS_USERNAME` +
+`PETUGAS_PASSWORD` for Petugas. Set `ADMIN_SESSION_SECRET` in the local `.env` file
+and in the deployment environment.
 `ADMIN_SESSION_SECRET` must be at least 32 characters; generate one with
 `openssl rand -base64 48`.
 

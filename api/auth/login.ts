@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   createAdminSessionToken,
+  getAuthRole,
   isAdminAuthConfigured,
   isSecureRequest,
   serializeAdminSessionCookie,
@@ -38,7 +39,13 @@ export default function loginHandler(req: AuthRequest, res: AuthResponse): void 
   }
 
   const username = typeof body.username === 'string' ? body.username.trim() : '';
-  const token = createAdminSessionToken(username);
+  const role = getAuthRole(username, body.password);
+  if (!role) {
+    res.status(401).json({ error: 'Username atau password salah.' });
+    return;
+  }
+
+  const token = createAdminSessionToken(username, role);
   res.setHeader('Set-Cookie', serializeAdminSessionCookie(token, isSecureRequest(req.headers)));
-  res.status(200).json({ authenticated: true, username });
+  res.status(200).json({ authenticated: true, username, role });
 }

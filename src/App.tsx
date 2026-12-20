@@ -36,6 +36,7 @@ interface AdminSessionStatus {
   configured: boolean;
   authenticated: boolean;
   username: string | null;
+  role: 'admin' | 'petugas' | null;
 }
 
 function parseAdminSessionStatus(value: unknown): AdminSessionStatus {
@@ -47,7 +48,9 @@ function parseAdminSessionStatus(value: unknown): AdminSessionStatus {
     !('authenticated' in value) ||
     typeof value.authenticated !== 'boolean' ||
     !('username' in value) ||
-    !(typeof value.username === 'string' || value.username === null)
+    !(typeof value.username === 'string' || value.username === null) ||
+    !('role' in value) ||
+    !(value.role === 'admin' || value.role === 'petugas' || value.role === null)
   ) {
     throw new Error('Respons autentikasi server tidak valid.');
   }
@@ -56,6 +59,7 @@ function parseAdminSessionStatus(value: unknown): AdminSessionStatus {
     configured: value.configured,
     authenticated: value.authenticated,
     username: value.username,
+    role: value.role,
   };
 }
 
@@ -86,6 +90,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
   const [authUsername, setAuthUsername] = useState('');
+  const [authRole, setAuthRole] = useState<'admin' | 'petugas' | null>(null);
   const [authMessage, setAuthMessage] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -169,6 +174,7 @@ export default function App() {
       }
 
       setAuthUsername(session.username ?? '');
+      setAuthRole(session.role);
       setAuthStatus('authenticated');
       await refreshAll();
     } catch (err) {
@@ -202,12 +208,15 @@ export default function App() {
         !('authenticated' in response) ||
         response.authenticated !== true ||
         !('username' in response) ||
-        typeof response.username !== 'string'
+        typeof response.username !== 'string' ||
+        !('role' in response) ||
+        (response.role !== 'admin' && response.role !== 'petugas')
       ) {
         throw new Error('Respons login server tidak valid.');
       }
 
       setAuthUsername(response.username);
+      setAuthRole(response.role);
       setAuthStatus('authenticated');
       await refreshAll();
     } catch (err) {
@@ -222,6 +231,7 @@ export default function App() {
       await requestApiJson('/api/auth/logout', { method: 'POST' });
       setAuthStatus('unauthenticated');
       setAuthUsername('');
+      setAuthRole(null);
       setActiveParkings([]);
       setParkingHistory([]);
       setCheckoutTransaction(null);
@@ -233,6 +243,7 @@ export default function App() {
   };
 
   const handleSelectTab = (tab: NavTab) => {
+    if (tab === 'database' && authRole !== 'admin') return;
     setActiveTab(tab);
     refreshAll();
   };
@@ -409,6 +420,7 @@ export default function App() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
+        role={authRole}
         onScanBarcode={() => {
           setActiveTab('dashboard');
           setBarcodeScannerOpen(true);
@@ -427,7 +439,8 @@ export default function App() {
 
           <div className="flex items-center gap-3 shrink-0">
             <span className="hidden sm:inline text-xs text-slate-400">
-              Admin: <span className="text-slate-200">{authUsername}</span>
+              {authRole === 'admin' ? 'Admin' : 'Petugas'}:{' '}
+              <span className="text-slate-200">{authUsername}</span>
             </span>
             <button
               type="button"
@@ -437,7 +450,7 @@ export default function App() {
               <LogOut className="w-3.5 h-3.5" />
               Keluar
             </button>
-            <button
+            {authRole === 'admin' && <button
               type="button"
               onClick={() => handleSelectTab('database')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
@@ -450,7 +463,7 @@ export default function App() {
               {dbStatus?.connected
                 ? `phpMyAdmin Terhubung (${dbStatus.database})`
                 : 'Hubungkan phpMyAdmin'}
-            </button>
+            </button>}
           </div>
         </header>
 
@@ -509,10 +522,14 @@ export default function App() {
             )}
 
             {activeTab === 'history' && (
-              <HistoryTable parkingHistory={parkingHistory} onClearHistory={handleClearHistory} />
+              <HistoryTable
+                parkingHistory={parkingHistory}
+                onClearHistory={handleClearHistory}
+                canClear={authRole === 'admin'}
+              />
             )}
 
-            {activeTab === 'database' && (
+            {activeTab === 'database' && authRole === 'admin' && (
               <DatabaseConnectorView
                 dbStatus={dbStatus}
                 onStatusChanged={refreshAll}

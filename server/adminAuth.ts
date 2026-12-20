@@ -4,28 +4,45 @@ export const ADMIN_SESSION_COOKIE = 'smartpark_admin_session';
 export const ADMIN_SESSION_MAX_AGE_SECONDS = 60 * 60 * 12;
 
 interface AdminAuthConfig {
-  username: string;
-  password: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  staffUsername?: string;
+  staffPassword?: string;
   sessionSecret: string;
 }
 
 interface AdminSessionPayload {
   username: string;
+  role: 'admin' | 'petugas';
   expiresAt: number;
 }
 
 type RequestHeaders = Record<string, string | string[] | undefined>;
 
 function getAdminAuthConfig(): AdminAuthConfig | null {
-  const username = process.env.ADMIN_USERNAME?.trim();
-  const password = process.env.ADMIN_PASSWORD;
+  const adminUsername = process.env.ADMIN_USERNAME?.trim();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  const staffUsername = process.env.PETUGAS_USERNAME?.trim();
+  const staffPassword = process.env.PETUGAS_PASSWORD;
   const sessionSecret = process.env.ADMIN_SESSION_SECRET;
 
-  if (!username || !password || !sessionSecret || sessionSecret.length < 32) {
+  if (!sessionSecret || sessionSecret.length < 32) {
     return null;
   }
 
-  return { username, password, sessionSecret };
+  const adminConfigured = Boolean(adminUsername && adminPassword);
+  const staffConfigured = Boolean(staffUsername && staffPassword);
+  if (!adminConfigured && !staffConfigured) {
+    return null;
+  }
+
+  return {
+    adminUsername: adminConfigured ? adminUsername : undefined,
+    adminPassword: adminConfigured ? adminPassword : undefined,
+    staffUsername: staffConfigured ? staffUsername : undefined,
+    staffPassword: staffConfigured ? staffPassword : undefined,
+    sessionSecret,
+  };
 }
 
 function secureEquals(actual: string, expected: string): boolean {
@@ -56,23 +73,52 @@ export function isAdminAuthConfigured(): boolean {
 }
 
 export function verifyAdminCredentials(username: unknown, password: unknown): boolean {
-  const config = getAdminAuthConfig();
-  return (
-    config !== null &&
-    typeof username === 'string' &&
-    typeof password === 'string' &&
-    secureEquals(username.trim(), config.username) &&
-    secureEquals(password, config.password)
-  );
+  const role = getAuthRole(username, password);
+  return role !== null;
 }
 
-export function createAdminSessionToken(username: string): string {
+export function getAuthRole(
+  username: unknown,
+  password: unknown
+): 'admin' | 'petugas' | null {
   const config = getAdminAuthConfig();
-  if (!config) throw new Error('Autentikasi admin belum dikonfigurasi.');
+  if (!config || typeof username !== 'string' || typeof password !== 'string') {
+    return null;
+  }
+
+  const normalizedUsername = username.trim();
+  if (
+    config.adminUsername &&
+    config.adminPassword &&
+    secureEquals(normalizedUsername, config.adminUsername) &&
+    secureEquals(password, config.adminPassword)
+  ) {
+    return 'admin';
+  }
+
+  if (
+    config.staffUsername &&
+    config.staffPassword &&
+    secureEquals(normalizedUsername, config.staffUsername) &&
+    secureEquals(password, config.staffPassword)
+  ) {
+    return 'petugas';
+  }
+
+  return null;
+}
+
+export function createAdminSessionToken(
+  username: string,
+  role: 'admin' | 'petugas'
+): string {
+  const config = getAdminAuthConfig();
+  if (!config) throw new Error('Autentikasi belum dikonfigurasi.');
 
   const payload = Buffer.from(
     JSON.stringify({
       username,
+      role,
       expiresAt: Math.floor(Date.now() / 1000) + ADMIN_SESSION_MAX_AGE_SECONDS,
     } satisfies AdminSessionPayload)
   ).toString('base64url');
@@ -83,6 +129,18 @@ export function createAdminSessionToken(username: string): string {
 export function getAdminSessionUser(
   cookieHeader: string | string[] | undefined
 ): string | null {
+  return getSessionPayload(cookieHeader)?.username ?? null;
+}
+
+export function getAdminSessionRole(
+  cookieHeader: string | string[] | undefined
+): 'admin' | 'petugas' | null {
+  return getSessionPayload(cookieHeader)?.role ?? null;
+}
+
+function getSessionPayload(
+  cookieHeader: string | string[] | undefined
+): AdminSessionPayload | null {
   const config = getAdminAuthConfig();
   const token = readCookie(cookieHeader, ADMIN_SESSION_COOKIE);
   if (!config || !token) return null;
@@ -105,14 +163,25 @@ export function getAdminSessionUser(
     ) as Partial<AdminSessionPayload>;
     if (
       typeof session.username !== 'string' ||
+      (session.role !== 'admin' && session.role !== 'petugas') ||
       typeof session.expiresAt !== 'number' ||
-      session.expiresAt <= Math.floor(Date.now() / 1000) ||
-      !secureEquals(session.username, config.username)
+      session.expiresAt <= Math.floor(Date.now() / 1000)
     ) {
       return null;
     }
 
-    return session.username;
+    if (
+      (session.role === 'admin' &&
+        (!config.adminUsername ||
+          !secureEquals(session.username, config.adminUsername))) ||
+      (session.role === 'petugas' &&
+        (!config.staffUsername ||
+          !secureEquals(session.username, config.staffUsername)))
+    ) {
+      return null;
+    }
+
+    return session as AdminSessionPayload;
   } catch {
     return null;
   }

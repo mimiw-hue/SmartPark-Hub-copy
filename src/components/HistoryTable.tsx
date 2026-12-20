@@ -6,9 +6,14 @@ import { formatDateString, formatDuration, formatRupiah } from '../utils/parking
 interface HistoryTableProps {
   parkingHistory: ParkingHistoryItem[];
   onClearHistory: () => Promise<void>;
+  canClear: boolean;
 }
 
-export const HistoryTable: React.FC<HistoryTableProps> = ({ parkingHistory, onClearHistory }) => {
+export const HistoryTable: React.FC<HistoryTableProps> = ({
+  parkingHistory,
+  onClearHistory,
+  canClear,
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -53,7 +58,7 @@ export const HistoryTable: React.FC<HistoryTableProps> = ({ parkingHistory, onCl
               />
             </div>
 
-            <button
+            {canClear && <button
               type="button"
               disabled={parkingHistory.length === 0}
               onClick={() => setConfirmOpen(true)}
@@ -61,7 +66,7 @@ export const HistoryTable: React.FC<HistoryTableProps> = ({ parkingHistory, onCl
             >
               <Trash2 className="w-3.5 h-3.5" />
               Hapus Riwayat
-            </button>
+            </button>}
           </div>
         </div>
 

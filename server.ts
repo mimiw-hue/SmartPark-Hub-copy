@@ -3,7 +3,9 @@ import express from 'express';
 import path from 'path';
 import {
   createAdminSessionToken,
+  getAdminSessionRole,
   getAdminSessionUser,
+  getAuthRole,
   isAdminAuthConfigured,
   isSecureRequest,
   serializeAdminSessionCookie,
@@ -23,10 +25,12 @@ async function startServer() {
 
   app.get('/api/auth/session', (req, res) => {
     const username = getAdminSessionUser(req.headers.cookie);
+    const role = getAdminSessionRole(req.headers.cookie);
     res.json({
       configured: isAdminAuthConfigured(),
       authenticated: username !== null,
       username,
+      role,
     });
   });
 
@@ -43,9 +47,15 @@ async function startServer() {
       return;
     }
 
-    const token = createAdminSessionToken(username);
+    const role = getAuthRole(username, password);
+    if (!role) {
+      res.status(401).json({ error: 'Username atau password salah.' });
+      return;
+    }
+
+    const token = createAdminSessionToken(username, role);
     res.setHeader('Set-Cookie', serializeAdminSessionCookie(token, isSecureRequest(req.headers)));
-    res.json({ authenticated: true, username });
+    res.json({ authenticated: true, username, role });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -59,6 +69,14 @@ async function startServer() {
       return;
     }
     res.status(401).json({ error: 'Sesi admin tidak valid atau telah berakhir.' });
+  });
+
+  app.use(['/api/clear-history', '/api/db', '/api/export'], (req, res, next) => {
+    if (getAdminSessionRole(req.headers.cookie) === 'admin') {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Fitur ini hanya tersedia untuk Administrator.' });
   });
 
   // Parking State & Transactions API

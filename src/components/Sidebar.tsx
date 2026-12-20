@@ -8,6 +8,7 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   onScanBarcode: () => void;
   dbStatus: DbConnectionStatus | null;
+  role: 'admin' | 'petugas' | null;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -15,6 +16,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   onScanBarcode,
   dbStatus,
+  role,
 }) => {
   const [now, setNow] = useState(() => new Date());
 
@@ -27,7 +29,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" /> },
     { id: 'map', label: 'Peta Slot Parkir', icon: <Map className="w-4 h-4 shrink-0" /> },
     { id: 'history', label: 'Riwayat Transaksi', icon: <History className="w-4 h-4 shrink-0" /> },
-    { id: 'database', label: 'Database & phpMyAdmin', icon: <Database className="w-4 h-4 shrink-0" /> },
+    ...(role === 'admin'
+      ? [{ id: 'database' as NavTab, label: 'Database & phpMyAdmin', icon: <Database className="w-4 h-4 shrink-0" /> }]
+      : []),
   ];
 
   const dateText = now.toLocaleDateString('id-ID', {
@@ -82,7 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="hidden lg:flex flex-col gap-4 pt-5 border-t border-slate-800/80">
-        <button
+        {role === 'admin' && <button
           type="button"
           onClick={() => onSelectTab('database')}
           className="text-left p-3 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition-colors"
@@ -105,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {dbStatus.database} @ {dbStatus.host}
             </div>
           )}
-        </button>
+        </button>}
 
         <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800/80 space-y-1.5">
           <div className="text-xs font-semibold text-slate-400 mb-2">Tarif Parkir Aktif</div>

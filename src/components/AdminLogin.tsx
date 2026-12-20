@@ -39,9 +39,9 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-slate-800 flex items-center justify-center text-teal-300">
               <LockKeyhole className="w-5 h-5" />
             </div>
-            <h1 className="text-xl font-bold">Login Administrator</h1>
+            <h1 className="text-xl font-bold">Login SmartPark Hub</h1>
             <p className="text-sm text-slate-400 mt-1">
-              Masuk untuk mengelola SmartPark Hub
+              Pilih akun Administrator atau Petugas
             </p>
           </div>
 
@@ -56,7 +56,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3.5 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-teal-400"
-                  placeholder="Username admin"
+                  placeholder="Username"
                 />
               </label>
 
@@ -93,7 +93,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
               className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200"
             >
               {message ||
-                'Autentikasi belum tersedia. Administrator perlu mengatur kredensial di environment server.'}
+                'Autentikasi belum tersedia. Konfigurasi akun Administrator/Petugas di environment server.'}
             </p>
           )}
         </div>
