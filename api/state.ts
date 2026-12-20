@@ -23,7 +23,11 @@ export default async function stateHandler(
 
   const config = getSupabaseConfig();
   if (!config) {
-    res.status(503).json({ error: 'Database bersama Supabase belum dikonfigurasi.' });
+    res.status(503).json({
+      error: 'Database bersama Supabase belum dikonfigurasi.',
+      supabaseUrlPresent: Boolean(process.env.SUPABASE_URL),
+      supabaseKeyPresent: Boolean(process.env.SUPABASE_KEY),
+    });
     return;
   }
 
