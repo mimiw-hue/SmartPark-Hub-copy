@@ -3,7 +3,7 @@ import {
   getAdminSessionRole,
   getAdminSessionUser,
   isAdminAuthConfigured,
-} from '../../server/adminAuth';
+} from '../../server/adminAuth.js';
 
 interface AuthRequest extends IncomingMessage {}
 

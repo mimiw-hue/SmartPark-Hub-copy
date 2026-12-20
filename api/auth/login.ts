@@ -6,7 +6,7 @@ import {
   isSecureRequest,
   serializeAdminSessionCookie,
   verifyAdminCredentials,
-} from '../../server/adminAuth';
+} from '../../server/adminAuth.js';
 
 interface AuthRequest extends IncomingMessage {
   body?: unknown;

@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { isSecureRequest, serializeClearedAdminSessionCookie } from '../../server/adminAuth';
+import {
+  isSecureRequest,
+  serializeClearedAdminSessionCookie,
+} from '../../server/adminAuth.js';
 
 interface AuthRequest extends IncomingMessage {}
 
