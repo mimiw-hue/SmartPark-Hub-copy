@@ -24,8 +24,20 @@ export interface ParkingHistoryRow extends ActiveParkingRow {
 }
 
 export function getSupabaseConfig(): SupabaseConfig | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_KEY?.trim();
+  const urlCandidate = process.env.SUPABASE_URL?.trim();
+  const keyCandidate = process.env.SUPABASE_KEY?.trim();
+  const url =
+    urlCandidate && /^https?:\/\//i.test(urlCandidate)
+      ? urlCandidate
+      : keyCandidate && /^https?:\/\//i.test(keyCandidate)
+        ? keyCandidate
+        : undefined;
+  const key =
+    urlCandidate && !/^https?:\/\//i.test(urlCandidate)
+      ? urlCandidate
+      : keyCandidate && !/^https?:\/\//i.test(keyCandidate)
+        ? keyCandidate
+        : undefined;
   if (!url || !key) return null;
   return { url: url.replace(/\/$/, ''), key };
 }
