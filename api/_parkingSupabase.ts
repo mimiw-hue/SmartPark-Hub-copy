@@ -23,6 +23,13 @@ export interface ParkingHistoryRow extends ActiveParkingRow {
   totalCost: number;
 }
 
+export function getSupabaseConfigFormat(): { urlFormat: boolean; keyFormat: boolean } {
+  return {
+    urlFormat: /^https?:\/\//i.test(process.env.SUPABASE_URL?.trim() || ''),
+    keyFormat: /^https?:\/\//i.test(process.env.SUPABASE_KEY?.trim() || ''),
+  };
+}
+
 export function getSupabaseConfig(): SupabaseConfig | null {
   const urlCandidate = process.env.SUPABASE_URL?.trim();
   const keyCandidate = process.env.SUPABASE_KEY?.trim();

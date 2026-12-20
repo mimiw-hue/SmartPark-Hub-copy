@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getAdminSessionUser } from '../server/adminAuth.js';
-import { getParkingState, getSupabaseConfig } from './_parkingSupabase.js';
+import {
+  getParkingState,
+  getSupabaseConfig,
+  getSupabaseConfigFormat,
+} from './_parkingSupabase.js';
 
 interface AuthRequest extends IncomingMessage {}
 interface AuthResponse extends ServerResponse {
@@ -27,6 +31,7 @@ export default async function stateHandler(
       error: 'Database bersama Supabase belum dikonfigurasi.',
       supabaseUrlPresent: Boolean(process.env.SUPABASE_URL),
       supabaseKeyPresent: Boolean(process.env.SUPABASE_KEY),
+      supabaseFormat: getSupabaseConfigFormat(),
     });
     return;
   }
